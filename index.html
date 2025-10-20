@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>S7 Boss Timer</title>
+<style>
+  :root{
+    --bg:#0f1621;
+    --panel:#111c2d;
+    --border:#ffffff;       /* Default white border */
+    --text:#e8f0ff;
+    --muted:#9fb6d1;
+    --btn:#3a86ff;
+    --red:#ff4c4c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+  h1{margin:24px 24px 8px}
+  .section{padding:0 24px 28px}
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 18px}
+  .input,.btn{
+    height:38px;border-radius:8px;border:1px solid rgba(255,255,255,.08);
+    background:#0f1b2c;color:var(--text);padding:0 12px;outline:none
+  }
+  .input::placeholder{color:#6f89a5}
+  .btn{background:var(--btn);border-color:var(--btn);font-weight:600;cursor:pointer}
+  .btn:hover{filter:brightness(1.05)}
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+  .card{
+    background:var(--panel);
+    border:2px solid var(--border);
+    border-radius:14px;
+    padding:16px;
+    box-shadow:0 0 14px rgba(255,255,255,.25);
+    transition: all 0.3s ease;
+  }
+  .card.lowtime{
+    border-color:var(--red);
+    box-shadow:0 0 14px rgba(255,50,50,.6);
+  }
+  /* Pulse under 30 minutes */
+  @keyframes pulse {
+    0%   { box-shadow:0 0 10px rgba(255,50,50,.45); transform: translateZ(0) scale(1); }
+    50%  { box-shadow:0 0 22px rgba(255,50,50,.85); transform: translateZ(0) scale(1.01); }
+    100% { box-shadow:0 0 10px rgba(255,50,50,.45); transform: translateZ(0) scale(1); }
+  }
+  .card.urgent { animation: pulse 1.2s ease-in-out infinite; }
+
+  .title{margin:0 0 6px;font-weight:700}
+  .time{
+    font-size:28px;font-weight:800;letter-spacing:.5px;margin:4px 0 6px;
+    color:var(--text);transition: color 0.3s ease;
+  }
+  .card.lowtime .time{ color:var(--red); }
+  .muted{color:var(--muted);font-size:13.5px}
+  .btn-mini{
+    margin:10px 0 6px;display:inline-block;border:none;cursor:pointer;
+    background:var(--btn);color:#fff;font-weight:700;padding:8px 12px;border-radius:10px;
+  }
+  .meta{font-size:12.5px;color:var(--muted)}
+  hr.sep{border:none;height:1px;background:linear-gradient(90deg,transparent,#2b3f63,transparent);margin:22px 0}
+</style>
+</head>
+<body>
+
+  <!-- Manual Boss Timers -->
+  <div class="section">
+    <h1>S7 Boss Timer</h1>
+    <div class="toolbar">
+      <input id="m-name" class="input" placeholder="Boss Name" />
+      <input id="m-hours" class="input" type="number" min="1" placeholder="Hours" />
+      <button id="m-add" class="btn">Add Manual Timer</button>
+    </div>
+    <div id="manual-grid" class="grid"></div>
+  </div>
+
+  <hr class="sep" />
+
+  <!-- Scheduled Bosses -->
+  <div class="section">
+    <h1>Scheduled Bosses</h1>
+    <div class="toolbar">
+      <input id="s-name" class="input" placeholder="Boss Name" />
+      <input id="s-sched" class="input" style="min-width:320px" placeholder="Schedule e.g. mon 12:30, tue 19:00" />
+      <button id="s-add" class="btn">Add Scheduled Boss</button>
+    </div>
+    <div id="sched-grid" class="grid"></div>
+  </div>
+
+<script>
+/* ---------- Utilities ---------- */
+const pad2 = n => n.toString().padStart(2,"0");
+const fmtHMS = ms => {
+  const s = Math.max(0, Math.floor(ms/1000));
+  const h = Math.floor(s/3600);
+  const m = Math.floor((s%3600)/60);
+  const sec = s%60;
+  return `${pad2(h)}:${pad2(m)}:${pad2(sec)}`;
+};
+const endString = ms => {
+  const d=new Date(ms);
+  return d.toLocaleString(undefined,{weekday:"short",month:"short",day:"2-digit"})+
+         " "+d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+};
+
+/* ---------- Manual Timers ---------- */
+const M_KEY="manual_boss_timers_white_red_pulse";
+const MANUAL_DEFAULT=[
+  ["Venatus",10],["Viorent",10],["Ego",21],["Levera",24],["Araneo",24],
+  ["Undomiel",24],["Lady Dalia",18],["General Aquleus",29],["Amentis",29],["Baron Braudmore",32],
+  ["Wannitas",48],["Metus",48],["Duplican",48],["Shuliar",35],["Gareth",32],
+  ["Titore",37],["Larba",35],["Catena",35]
+];
+function mLoad(){
+  const raw=localStorage.getItem(M_KEY);
+  if(!raw){
+    const now=Date.now();
+    return MANUAL_DEFAULT.map(([n,h])=>({name:n,hours:h,end:now+h*3600*1000,last:"—"}));
+  }
+  try{return JSON.parse(raw)}catch{return [];}
+}
+function mSave(){localStorage.setItem(M_KEY,JSON.stringify(M_STATE));}
+let M_STATE=mLoad();
+const mGrid=document.getElementById("manual-grid");
+function mRestart(i){
+  const t=M_STATE[i];
+  t.end=Date.now()+t.hours*3600*1000;
+  t.last=new Date().toLocaleString();
+  mSave();mRender();
+}
+function mCard(it,i){
+  const left=it.end-Date.now();
+  return `<div class="card" data-card="${i}">
+    <div class="title">${it.name}</div>
+    <div class="time" data-mi="${i}">${fmtHMS(left)}</div>
+    <div class="muted">Respawn: ${endString(it.end)}</div>
+    <button class="btn-mini" data-mr="${i}">Restart (${it.hours}h)</button>
+    <div class="meta">Last restart: ${it.last}</div>
+  </div>`;
+}
+function mRender(){mGrid.innerHTML=M_STATE.map(mCard).join("");}
+mGrid.addEventListener("click",e=>{
+  const i=e.target.getAttribute("data-mr");
+  if(i!=null)mRestart(+i);
+});
+mRender();
+setInterval(()=>{
+  const now=Date.now();
+  document.querySelectorAll("[data-mi]").forEach(el=>{
+    const i=+el.dataset.mi;
+    const left=M_STATE[i].end-now;
+    el.textContent=fmtHMS(left);
+    const card=el.closest(".card");
+    if(card){
+      // < 1 hour => red; < 30 minutes => pulse
+      if(left <= 3600000) card.classList.add("lowtime"); else card.classList.remove("lowtime");
+      if(left <= 1800000) card.classList.add("urgent"); else card.classList.remove("urgent");
+    }
+  });
+},1000);
+
+/* ---------- Scheduled Bosses ---------- */
+const S_KEY="scheduled_bosses_white_red_pulse";
+const DAY_MAP={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
+const DAY_NAMES=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const to12=(h,m)=>{const am=h<12;const hh=h%12===0?12:h%12;return`${hh}:${pad2(m)} ${am?'AM':'PM'}`};
+function parseSchedule(s){
+  if(!s)return[];
+  return s.split(",").map(x=>x.trim()).filter(Boolean).map(p=>{
+    const m=p.match(/^([a-z]{3})\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i);
+    if(!m)return null;
+    const d=DAY_MAP[m[1].toLowerCase()];
+    let h=+m[2],min=+m[3];const ap=(m[4]||"").toLowerCase();
+    if(ap==="pm"&&h!==12)h+=12;if(ap==="am"&&h===12)h=0;
+    if(d==null||h>23||min>59)return null;
+    return{day:d,hour:h,minute:min};
+  }).filter(Boolean);
+}
+function nextFromSchedule(list,now=new Date()){
+  if(!list.length)return null;
+  let best=null;
+  for(const e of list){
+    const cand=new Date(now);
+    cand.setHours(e.hour,e.minute,0,0);
+    const diff=(e.day-now.getDay()+7)%7;
+    cand.setDate(cand.getDate()+diff);
+    if(cand<=now)cand.setDate(cand.getDate()+7);
+    if(!best||cand<best)best=cand;
+  }
+  return best;
+}
+const S_DEFAULT=[
+  {name:"Climantis",scheduleStr:"mon 11:30, thu 19:00"},
+  {name:"Saphirus",scheduleStr:"sun 17:00, tue 11:30"},
+  {name:"Neutro",scheduleStr:"tue 19:00, thu 11:30"},
+  {name:"Thymele",scheduleStr:"mon 19:00, wed 11:30"},
+  {name:"Milavy",scheduleStr:"sat 15:00"},
+  {name:"Ringor",scheduleStr:"sat 17:00"},
+  {name:"Roderick",scheduleStr:"fri 19:00"},
+  {name:"Auraq",scheduleStr:"sun 21:00, wed 21:00"}
+];
+function sLoad(){
+  const raw=localStorage.getItem(S_KEY);
+  if(!raw)return S_DEFAULT.map(o=>({...o,schedule:parseSchedule(o.scheduleStr)}));
+  try{
+    const arr=JSON.parse(raw);
+    return arr.map(o=>({...o,schedule:parseSchedule(o.scheduleStr)}));
+  }catch{return[];}
+}
+let S_STATE=sLoad();
+const sGrid=document.getElementById("sched-grid");
+function sCard(it,i){
+  const now=new Date();
+  const next=nextFromSchedule(it.schedule,now);
+  const delta=next?(next-now):0;
+  return `<div class="card" data-scard="${i}">
+    <div class="title">${it.name}</div>
+    <div class="time" data-si="${i}">${fmtHMS(delta)}</div>
+    <div class="muted">Next spawn: <strong>${next?`${DAY_NAMES[next.getDay()]} ${to12(next.getHours(),next.getMinutes())}`:"—"}</strong></div>
+    <div class="muted" style="margin-top:6px">Schedule: ${it.scheduleStr}</div>
+  </div>`;
+}
+function sRender(){sGrid.innerHTML=S_STATE.map(sCard).join("");}
+sRender();
+setInterval(()=>{
+  const now=new Date();
+  document.querySelectorAll("[data-si]").forEach(el=>{
+    const i=+el.dataset.si;
+    const next=nextFromSchedule(S_STATE[i].schedule,now);
+    const delta=next?(next-now):0;
+    el.textContent=fmtHMS(delta);
+    const card=el.closest(".card");
+    if(card){
+      if(delta <= 3600000) card.classList.add("lowtime"); else card.classList.remove("lowtime");
+      if(delta <= 1800000) card.classList.add("urgent");  else card.classList.remove("urgent");
+    }
+  });
+},1000);
+</script>
+</body>
+</html>
