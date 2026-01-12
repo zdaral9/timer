@@ -107,7 +107,7 @@ const endString = ms => {
 /* ---------- Manual Timers ---------- */
 const M_KEY="manual_boss_timers_white_red_pulse";
 const MANUAL_DEFAULT=[
-  ["Venatus",10],["Viorent",10],["Ego",21],["Levera",24],["Araneo",24],
+  ["Venatus",10],["Viorent",10],["Ego",21],["Livera",24],["Araneo",24],
   ["Undomiel",24],["Lady Dalia",18],["General Aquleus",29],["Amentis",29],["Baron Braudmore",32],
   ["Wannitas",48],["Metus",48],["Duplican",48],["Shuliar",35],["Gareth",32],
   ["Titore",37],["Larba",35],["Catena",35]
@@ -123,12 +123,14 @@ function mLoad(){
 function mSave(){localStorage.setItem(M_KEY,JSON.stringify(M_STATE));}
 let M_STATE=mLoad();
 const mGrid=document.getElementById("manual-grid");
+
 function mRestart(i){
   const t=M_STATE[i];
   t.end=Date.now()+t.hours*3600*1000;
   t.last=new Date().toLocaleString();
   mSave();mRender();
 }
+
 function mCard(it,i){
   const left=it.end-Date.now();
   return `<div class="card" data-card="${i}">
@@ -139,12 +141,24 @@ function mCard(it,i){
     <div class="meta">Last restart: ${it.last}</div>
   </div>`;
 }
-function mRender(){mGrid.innerHTML=M_STATE.map(mCard).join("");}
+
+/* ✅ NEW: sort manual timers by time left (lowest -> highest) */
+function mRender(){
+  const now = Date.now();
+  const sorted = [...M_STATE]
+    .map((it, idx) => ({ it, idx, left: it.end - now }))
+    .sort((a, b) => a.left - b.left);
+
+  mGrid.innerHTML = sorted.map(o => mCard(o.it, o.idx)).join("");
+}
+
 mGrid.addEventListener("click",e=>{
   const i=e.target.getAttribute("data-mr");
   if(i!=null)mRestart(+i);
 });
+
 mRender();
+
 setInterval(()=>{
   const now=Date.now();
   document.querySelectorAll("[data-mi]").forEach(el=>{
@@ -158,6 +172,9 @@ setInterval(()=>{
       if(left <= 1800000) card.classList.add("urgent"); else card.classList.remove("urgent");
     }
   });
+
+  /* ✅ NEW: keep manual cards sorted live */
+  mRender();
 },1000);
 
 /* ---------- Scheduled Bosses ---------- */
@@ -165,6 +182,7 @@ const S_KEY="scheduled_bosses_white_red_pulse";
 const DAY_MAP={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
 const DAY_NAMES=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const to12=(h,m)=>{const am=h<12;const hh=h%12===0?12:h%12;return`${hh}:${pad2(m)} ${am?'AM':'PM'}`};
+
 function parseSchedule(s){
   if(!s)return[];
   return s.split(",").map(x=>x.trim()).filter(Boolean).map(p=>{
@@ -177,6 +195,7 @@ function parseSchedule(s){
     return{day:d,hour:h,minute:min};
   }).filter(Boolean);
 }
+
 function nextFromSchedule(list,now=new Date()){
   if(!list.length)return null;
   let best=null;
@@ -190,6 +209,7 @@ function nextFromSchedule(list,now=new Date()){
   }
   return best;
 }
+
 const S_DEFAULT=[
   {name:"Climantis",scheduleStr:"mon 11:30, thu 19:00"},
   {name:"Saphirus",scheduleStr:"sun 17:00, tue 11:30"},
@@ -200,6 +220,7 @@ const S_DEFAULT=[
   {name:"Roderick",scheduleStr:"fri 19:00"},
   {name:"Auraq",scheduleStr:"sun 21:00, wed 21:00"}
 ];
+
 function sLoad(){
   const raw=localStorage.getItem(S_KEY);
   if(!raw)return S_DEFAULT.map(o=>({...o,schedule:parseSchedule(o.scheduleStr)}));
@@ -208,8 +229,10 @@ function sLoad(){
     return arr.map(o=>({...o,schedule:parseSchedule(o.scheduleStr)}));
   }catch{return[];}
 }
+
 let S_STATE=sLoad();
 const sGrid=document.getElementById("sched-grid");
+
 function sCard(it,i){
   const now=new Date();
   const next=nextFromSchedule(it.schedule,now);
@@ -221,8 +244,23 @@ function sCard(it,i){
     <div class="muted" style="margin-top:6px">Schedule: ${it.scheduleStr}</div>
   </div>`;
 }
-function sRender(){sGrid.innerHTML=S_STATE.map(sCard).join("");}
+
+/* ✅ NEW: sort scheduled bosses by time left (lowest -> highest) */
+function sRender(){
+  const now = new Date();
+  const sorted = [...S_STATE]
+    .map((it, idx) => {
+      const next = nextFromSchedule(it.schedule, now);
+      const delta = next ? (next - now) : Infinity;
+      return { it, idx, delta };
+    })
+    .sort((a, b) => a.delta - b.delta);
+
+  sGrid.innerHTML = sorted.map(o => sCard(o.it, o.idx)).join("");
+}
+
 sRender();
+
 setInterval(()=>{
   const now=new Date();
   document.querySelectorAll("[data-si]").forEach(el=>{
@@ -236,6 +274,9 @@ setInterval(()=>{
       if(delta <= 1800000) card.classList.add("urgent");  else card.classList.remove("urgent");
     }
   });
+
+  /* ✅ NEW: keep scheduled cards sorted live */
+  sRender();
 },1000);
 </script>
 </body>
